@@ -1,0 +1,347 @@
+---
+title: "Pokemon Database Report"
+author: "Jose' De Leon"
+format: pdf
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,      # hide code
+  warning = FALSE,   # suppress warnings
+  message = FALSE,   # suppress package loading messages
+  fig.width = 8,
+  fig.height = 6
+)
+
+library(RMySQL)
+library(DBI)
+library(gtExtras)
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(reticulate)
+```
+
+```{r}
+mydb <- dbConnect(MySQL(), user='stat286', password='Cougars24!', dbname='Pokemon', host='statdb.byu.edu')
+all_pokemon <- dbReadTable(mydb, "Pokemon") 
+all_trainers <- dbReadTable(mydb, "Trainers") 
+pokemart_df <- dbReadTable(mydb, "PokeMart")
+modifiers <- dbReadTable(mydb, "Modifiers")
+```
+```{python}
+# Convert the R dataframe into a Python pandas dataframe 
+## complete the following code ##
+pokemon_df = r.all_pokemon
+trainer_df = r.all_trainers
+pokemart_df = r.pokemart_df
+modifiers_df = r.modifiers
+```
+```{python}
+import pandas as pd
+import math
+import random
+```
+
+### Introduction
+The goal of this project was to explore the Pokemon statistics, select a team, and analyze a champion between the trainers to see who had the best team, as well as determine the strongest Pokemon by stats and trainer by winning the competition. 
+
+### Trainer Selection
+A trainer was selected at random to provide detail into what the table looks like and the rows and columns that are provided for information.
+```{r}
+one_trainer <- dbGetQuery(mydb, "
+           SELECT *
+           FROM Trainers
+           ORDER BY RAND()
+           LIMIT 1")
+one_trainer %>% 
+  select(trainer_id, trainer_name, pokemon1, pokemon2, pokemon3, gym_leader)
+```
+
+### Team Selection
+A team was selected of the first 6 that contained only bug types as their first type and had a speed stat over 55. They are sorted in ascending order by defense and then descending order by name.
+```{r}
+query.Pokemon <- "SELECT * FROM Pokemon WHERE type1 = 'bug' and speed > 55 ORDER BY defense, name DESC LIMIT 6"
+selected_pokemon <- dbGetQuery(mydb, query.Pokemon)
+selected_pokemon %>% 
+  select(name, type1, type2, total, generation, legendary)
+```
+Random levels were then assigned to each of our selected Pokemon from 30 to 100.
+```{r}
+set.seed(42)  # Set seed for reproducibility
+selected_pokemon$Level <- round(runif(nrow(selected_pokemon), 30, 100)) 
+## complete the runif function ##
+selected_pokemon %>% 
+  select(name, type1, type2, total, generation, legendary, Level)
+```
+
+### Pokemon Stats at Level 100
+In order to find the strongest Pokemon at level 100, we needed to calculate the stats and compare them to all the other Pokemon. In this case, it was Eternamax Eternatus
+```{python, echo=FALSE}
+# Step 1: Identify the data
+level_100_multipliers = modifiers_df.loc[99].iloc[1:6]  # Columns 2-6
+
+# Step 2: Select the corresponding columns (5 to 10) from the pokemon dataframe
+pokemon_features_to_multiply = pokemon_df.iloc[:, 4:9]  # Columns 5-10
+
+# Step 3: Multiply the relevant columns (element-wise) ## complete Step 3 ##
+pokemon_scaled = pokemon_features_to_multiply.mul(level_100_multipliers.values, axis=1)
+
+# Step 4: Replace the original columns with the scaled values
+pokemon_df.iloc[:, 4:9] = pokemon_scaled
+```
+
+```{python, echo=FALSE}
+# Step 1: Identify the data
+stats_columns = pokemon_df.iloc[:, 4:9]
+
+# Step 2: Calculate the percentile for each stat column ## Complete Step 2 ##
+percentiles = stats_columns.rank(pct=True)
+
+# Step 3: Calculate the average percentile for each Pokémon
+pokemon_df['average_percentile'] = percentiles.mean(axis=1)
+
+# Step 4: Identify the Pokémon with the highest average percentile
+strongest_pokemon = pokemon_df.loc[pokemon_df['average_percentile'].idxmax()]
+print(strongest_pokemon)
+```
+
+### Pokemart Purchases
+Records were attained and histograms were made to model the items purchased in the Pokemart by trainer.
+```{r}
+potions_plot <- ggplot(pokemart_df, aes(x = potions)) +
+geom_histogram(binwidth = 1, fill="blue", color="black") +
+labs(title="Distribution of Potions Purchased") +
+theme_minimal() -> potions_plot
+potions_plot
+```
+```{r}
+pokeballs_plot <- ggplot(pokemart_df, aes(x = pokeballs)) +
+geom_histogram(binwidth = 1, fill="green", color="black") +
+labs(title="Pokéballs Purchased") +
+theme_minimal() -> pokeballs_plot
+pokeballs_plot
+```
+```{r}
+great_balls_plot <- ggplot(pokemart_df, aes(x = great_balls)) +
+geom_histogram(binwidth = 1, fill="orange", color="black") +
+labs(title="Great Balls Purchased") +
+theme_minimal() -> great_balls_plot
+great_balls_plot
+```
+```{r}
+ultra_balls_plot <- ggplot(pokemart_df, aes(x = ultra_balls)) +
+geom_histogram(binwidth = 1, fill="red", color="black") +
+labs(title="Ultra Balls Purchased") +
+theme_minimal() -> ultra_balls_plot
+ultra_balls_plot
+```
+A scatter plot was also created to model the attack vs defense stat for all Pokemon types.
+```{r}
+scatter_plot <- ggplot(all_pokemon, aes(x=attack, y=defense, color=type2)) +
+geom_point() +
+facet_wrap(~type1) +
+labs(title="Pokémon Attack vs Defense", x = 'Attack', y = 'Defense') +
+theme_minimal() -> attack_defense_plot
+scatter_plot
+```
+
+### Pokemon Statistics Analysis
+Some key statistics were calculated to figure out the number of legendary Pokemon, how many gym leaders there are, and finally how many sales the Pokemart had.
+```{python, echo=FALSE}
+
+# Function 1: Calculate the number of legendary Pokémon by type (both main and secondary types)
+def count_legendary_pokemon(df):
+    # Filter for legendary Pokémon and group by Type1 and Type2
+    type_1_count = df[df['legendary'] == 1].groupby(['type1']).size().reset_index(name='Type_1_Legendary_Count')
+    type_2_count = df[df['legendary'] == 1].groupby(['type2']).size().reset_index(name='Type_2_Legendary_Count')
+    return type_1_count, type_2_count
+
+# Function 2: Calculate the number of gym leaders
+def count_gym_leaders(df):
+    gym_leader_count = df['gym_leader'].value_counts()
+    return gym_leader_count
+
+# Function 3: Calculate the total sales of PokéMart items
+def total_sales(df):
+    total_sales_value = []
+    for i in ["potions","pokeballs","great_balls","ultra_balls"]:
+      total_sales_value.append((i, int(df[i].sum())))
+    return total_sales_value
+
+# Running the functions with the passed dataframes
+legendary_counts = count_legendary_pokemon(pokemon_df)
+gym_leader_count = count_gym_leaders(trainer_df)
+sales_total = total_sales(pokemart_df)
+
+```
+The number of legendaries for each type 1 is shown below:
+```{python}
+print("Legendary Pokémon Counts by Type 1:")
+print(legendary_counts[0])
+```
+The number of legendaries for each type 2 is shown below:
+```{python}
+print("Legendary Pokémon Counts by Type 2:")
+print(legendary_counts[1])
+```
+There were 71 gym leaders and 93 trainers that were not gym leaders.
+```{python}
+print("\nNumber of Gym Leaders:")
+print(gym_leader_count)
+```
+Finally, below are the item sold followed by how many of that item were sold.
+```{python}
+print("\nTotal Sales of PokéMart Items:")
+print(sales_total)
+```
+
+### Battle Simulation
+To figure out the best trainer, a simulation was created to have they battle with their teams to figure out who would win in a championship style of play, where two trainers face off head to head in a 1v1 until all trainers have battled and either won or lost. The champion then will be crowned the best trainer. In this case, the winner was the person with the trainer id of 120. 
+```{python}
+# Convert R dataframe to Python (add code)
+pokemon_df = r.all_pokemon
+trainer_df = r.all_trainers
+modifier_df = r.modifiers
+```
+
+```{python, echo=FALSE}
+## !!!! THIS SECTION IS COMPLETE. NO NEED TO EDIT !!!! ##
+
+
+#Battle Function 
+
+# Function to retrieve Pokémon stats
+def get_pokemon(name):
+    if pd.isna(name):  # If the trainer has no Pokémon left
+        return None
+    pokemon = pokemon_df[pokemon_df['name'] == name]
+    if pokemon.empty:
+        raise ValueError(f"Pokémon '{name}' not found in the data.")
+    return pokemon.iloc[0]
+
+# Function to simulate an attack
+def attack(attacker, defender, use_special=False):
+    if use_special:
+        attack_stat = attacker['special_attack']
+        defense_stat = defender['special_defense']
+    else:
+        attack_stat = attacker['attack']
+        defense_stat = defender['defense']
+
+    # Calculate damage based on the formula provided
+    damage = max(0, attack_stat - math.ceil(defense_stat / 4))
+    return damage
+
+# Function to simulate a battle between two Pokémon
+def battle(pokemon1, pokemon2):
+    hp1 = pokemon1['hp']
+    hp2 = pokemon2['hp']
+    
+    special1_used = 0
+    special2_used = 0
+
+    # Determine who attacks first based on speed
+    speed1 = pokemon1['speed']
+    speed2 = pokemon2['speed']
+    
+    first_attacker = None
+    if speed1 > speed2:
+        first_attacker = pokemon1
+    else:
+        first_attacker = pokemon2
+    
+    # Battle loop
+    while hp1 > 0 and hp2 > 0:
+        if first_attacker is pokemon1:
+            # Pokémon 1 attacks first
+            damage = attack(pokemon1, pokemon2)
+            hp2 -= damage
+            if hp2 <= 0:
+                return 1  # Pokémon 1 wins
+
+            # Pokémon 2 attacks
+            damage = attack(pokemon2, pokemon1)
+            hp1 -= damage
+            if hp1 <= 0:
+                return 2  # Pokémon 2 wins
+
+        else:
+            # Pokémon 2 attacks first
+            damage = attack(pokemon2, pokemon1)
+            hp1 -= damage
+            if hp1 <= 0:
+                return 2  # Pokémon 2 wins
+
+            # Pokémon 1 attacks
+            damage = attack(pokemon1, pokemon2)
+            hp2 -= damage
+            if hp2 <= 0:
+                return 1  # Pokémon 1 wins
+
+# Function to simulate a battle between two trainers
+def trainer_battle(trainer1, trainer2):
+    # Extract the list of Pokémon for each trainer, dropping NaN values
+    team1 = [get_pokemon(pokemon) for pokemon in trainer_df[trainer_df['trainer_id'] == trainer1].iloc[0, 2:7] if pd.notna(pokemon)]
+    team2 = [get_pokemon(pokemon) for pokemon in trainer_df[trainer_df['trainer_id'] == trainer2].iloc[0, 2:7] if pd.notna(pokemon)]
+
+    # Each trainer uses the first Pokémon in their team until one faints
+    while len(team1) > 0 and len(team2) > 0:
+        pokemon1 = team1[0]
+        pokemon2 = team2[0]
+
+        # Battle between the first Pokémon
+        result = battle(pokemon1, pokemon2)
+
+        # If Pokémon 1 wins, remove Pokémon 2 from Trainer 2's team
+        if result == 1:
+            team2.pop(0)
+        # If Pokémon 2 wins, remove Pokémon 1 from Trainer 1's team
+        else:
+            team1.pop(0)
+
+    # Determine the winner based on remaining Pokémon
+    if len(team1) > 0:
+        return trainer1
+    else:
+        return trainer2
+
+# Function to run a tournament
+def run_tournament(trainers):
+    round_num = 1
+    while len(trainers) > 1:
+        print(f"Round {round_num} begins!")
+        random.shuffle(trainers)
+        winners = []
+        
+        # Match trainers in pairs
+        for i in range(0, len(trainers), 2):
+            trainer1 = trainers[i]
+            trainer2 = trainers[i + 1] if i + 1 < len(trainers) else None
+            
+            if trainer2:
+                # Run the battle between trainer1 and trainer2
+                winner = trainer_battle(trainer1, trainer2)
+                winners.append(winner)
+            else:
+                # If odd number of trainers, the last trainer advances automatically
+                winners.append(trainer1)
+        
+        trainers = winners
+        round_num += 1
+    
+    # The last remaining trainer is the champion
+    print(f"The champion is: {trainers[0]}!")
+    return trainers[0]
+
+# List of trainers
+trainers = list(trainer_df['trainer_id'])
+```
+
+```{python}
+champion = run_tournament(trainers)
+```
+
+### Conclusion
+This project demonstrated the power of combining relational database queries with statistical analysis and simulation to uncover meaningful insights from the Pokémon dataset. By exploring trainer rosters, team compositions, and item purchases, we gained a clearer picture of how different elements contribute to competitive strength. The analysis highlighted the distribution of legendary Pokémon across types, the balance between gym leaders and regular trainers, and the thriving activity within the PokeMart. Visualizations of attack and defense revealed important trends in battle dynamics, while the tournament simulation crowned Trainer 120 as the champion, showcasing the practical application of our methods. Finally, scaling Pokemon to level 100 emphasized the extraordinary strength of Eternamax Eternatus, underscoring how statistical modeling can identify outliers in performance. Overall, this study illustrates how data-driven approaches can transform a familiar game into a rich environment for exploration, strategy, and discovery.
+
+
